@@ -36,13 +36,7 @@ async function registerCompany({ companyName, adminName, email, password }) {
   }
 }
 
-async function login({ email, password }) {
-  const user = await User.findOne({ email });
-  const passwordOk = user && (await bcrypt.compare(password, user.passwordHash));
-  if (!passwordOk) {
-    throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
-  }
-
+async function issueTokens(user) {
   const accessToken = signAccessToken(user);
   const refreshToken = generateRefreshToken();
 
@@ -61,4 +55,50 @@ async function login({ email, password }) {
   };
 }
 
-module.exports = { registerCompany, login };
+async function login({ email, password }) {
+  const user = await User.findOne({ email });
+  const passwordOk = user && (await bcrypt.compare(password, user.passwordHash));
+  if (!passwordOk) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+  }
+  return issueTokens(user);
+}
+
+async function refresh({ refreshToken }) {
+  const stored = await RefreshToken.findOne({ tokenHash: hashToken(refreshToken) });
+  if (!stored) {
+    throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid');
+  }
+
+  if (stored.revokedAt) {
+    // An old token was used again: treat it as stolen and revoke every token of this user
+    await RefreshToken.updateMany(
+      { userId: stored.userId, revokedAt: null },
+      { revokedAt: new Date() }
+    );
+    throw new AppError(401, 'REFRESH_TOKEN_REUSED', 'Refresh token was already used. Please log in again');
+  }
+
+  if (stored.expiresAt < new Date()) {
+    throw new AppError(401, 'REFRESH_TOKEN_EXPIRED', 'Refresh token has expired');
+  }
+
+  const user = await User.findById(stored.userId);
+  if (!user) {
+    throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid');
+  }
+
+  stored.revokedAt = new Date();
+  await stored.save();
+
+  return issueTokens(user);
+}
+
+async function logout({ refreshToken }) {
+  await RefreshToken.updateOne(
+    { tokenHash: hashToken(refreshToken), revokedAt: null },
+    { revokedAt: new Date() }
+  );
+}
+
+module.exports = { registerCompany, login, refresh, logout };
