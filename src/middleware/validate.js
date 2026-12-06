@@ -1,7 +1,7 @@
 const AppError = require('../utils/AppError');
 
-module.exports = (schema) => (req, res, next) => {
-  const result = schema.safeParse(req.body);
+module.exports = (schema, source = 'body') => (req, res, next) => {
+  const result = schema.safeParse(req[source]);
   if (!result.success) {
     const details = result.error.issues.map((i) => ({
       field: i.path.join('.'),
@@ -9,6 +9,10 @@ module.exports = (schema) => (req, res, next) => {
     }));
     return next(new AppError(400, 'VALIDATION_ERROR', 'Invalid input', details));
   }
-  req.body = result.data;
+  if (source === 'query') {
+    req.validatedQuery = result.data;
+  } else {
+    req[source] = result.data;
+  }
   next();
 };
