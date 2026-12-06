@@ -1,7 +1,15 @@
 const bcrypt = require('bcryptjs');
 const Tenant = require('../models/tenant.model');
 const User = require('../models/user.model');
+const RefreshToken = require('../models/refreshToken.model');
 const AppError = require('../utils/AppError');
+const {
+  ACCESS_TTL_SECONDS,
+  REFRESH_TTL_MS,
+  signAccessToken,
+  generateRefreshToken,
+  hashToken,
+} = require('../utils/tokens');
 
 async function registerCompany({ companyName, adminName, email, password }) {
   const existing = await User.findOne({ email });
@@ -28,4 +36,29 @@ async function registerCompany({ companyName, adminName, email, password }) {
   }
 }
 
-module.exports = { registerCompany };
+async function login({ email, password }) {
+  const user = await User.findOne({ email });
+  const passwordOk = user && (await bcrypt.compare(password, user.passwordHash));
+  if (!passwordOk) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+  }
+
+  const accessToken = signAccessToken(user);
+  const refreshToken = generateRefreshToken();
+
+  await RefreshToken.create({
+    userId: user._id,
+    tenantId: user.tenantId,
+    tokenHash: hashToken(refreshToken),
+    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+  });
+
+  return {
+    accessToken,
+    refreshToken,
+    expiresIn: ACCESS_TTL_SECONDS,
+    user: { id: user._id, name: user.name, email: user.email, role: user.role },
+  };
+}
+
+module.exports = { registerCompany, login };
